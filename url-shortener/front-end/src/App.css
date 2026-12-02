@@ -1,0 +1,97 @@
+.shortener {
+  width: min(100% - 40px, 560px);
+  margin: 15vh auto 40px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 24px;
+  color: #303e29;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -1px;
+}
+
+h1 {
+  margin-bottom: 28px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.8px;
+}
+
+label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.input-row, .result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cdd3c7;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font-size: 16px;
+}
+
+input[aria-invalid="true"] { border-color: #a23c2b; }
+
+button {
+  min-height: 45px;
+  padding: 10px 16px;
+  border: 1px solid #303e29;
+  border-radius: 6px;
+  background: #303e29;
+  color: #fff;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+button:hover { background: #475b3a; }
+
+.error-message, .status-message {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.error-message { color: #a23c2b; }
+.status-message { color: #4b6439; }
+.status-message:empty { margin: 0; }
+
+.result {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #dfe4d8;
+}
+
+.result output {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  user-select: all;
+}
+
+.copy-button {
+  border-color: #cdd3c7;
+  background: transparent;
+  color: #303e29;
+}
+
+.copy-button:hover { background: #edf1e6; }
+
+@media (max-width: 480px) {
+  .input-row, .result { align-items: stretch; flex-direction: column; }
+}
