@@ -1,5 +1,12 @@
 # URL shortener
 
+## Link expiration
+
+The database leaves `expired_at` nullable with no expiration default.
+`NULL` means the link never expires. When implemented, the backend will own the
+expiration policy and explicitly supply a timestamp for expiring links, using
+one calendar month from creation as the default policy.
+
 ## Local PostgreSQL
 
 Prerequisites: Windows PowerShell 5.1 or later and Docker Desktop using Linux
