@@ -6,7 +6,7 @@ from .models import Url
 
 
 @require_safe
-def resolve_url(request: HttpRequest, short_code: str) -> HttpResponseRedirect:
+def resolve_url(_: HttpRequest, short_code: str) -> HttpResponseRedirect:
     if len(short_code) > 8:
         raise Http404("Link not found")
 
