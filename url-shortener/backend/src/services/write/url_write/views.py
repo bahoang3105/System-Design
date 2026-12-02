@@ -1,0 +1,52 @@
+from django.http import JsonResponse, HttpRequest
+from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.csrf import ensure_csrf_cookie
+import json
+import hashlib
+from .models import URL
+from datetime import timedelta
+from django.utils import timezone
+
+
+ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+@require_GET
+@ensure_csrf_cookie
+def health(request):
+    return JsonResponse({"status": "ok"})
+
+@require_POST
+def create(request: HttpRequest):
+    if request.content_type != "application/json":
+        return JsonResponse({"error": "Invalid content type"}, status = 415)
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    
+    if ("original_url" not in data):
+        return JsonResponse({"error": "Invalid body"}, status = 400)
+
+    original_url = data["original_url"]
+    hash_bytes = hashlib.sha256(original_url.encode("utf-8")).digest()
+    short_code = base62_encode(hash_bytes)[:8].rjust(8, "0")
+    now = timezone.now()
+    shortened_url = URL.objects.create(
+        short_code = short_code,
+        original_url = original_url,
+        created_at = now,
+        expired_at = now + timedelta(minutes = 5)
+    )
+
+    return JsonResponse({"short_code": shortened_url.short_code}, status = 200)
+
+def base62_encode(data: bytes) -> str:
+    number = int.from_bytes(data, byteorder="big")
+    characters = []
+    while (number):
+        remainder = number % 62
+        number = number // 62
+        characters.append(ALPHABET[remainder])
+
+    return "".join(reversed(characters)) or "0"
