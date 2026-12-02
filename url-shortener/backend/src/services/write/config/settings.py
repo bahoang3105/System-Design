@@ -15,7 +15,7 @@ ALLOWED_HOSTS = []
 
 
 INSTALLED_APPS = [
-    'url_write.apps.WriteConfig',
+    'url_write',
 ]
 
 MIDDLEWARE = [

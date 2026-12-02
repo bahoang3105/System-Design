@@ -16,7 +16,7 @@ def health(request):
     return JsonResponse({"status": "ok"})
 
 @require_POST
-def create(request: HttpRequest):
+def create(request: HttpRequest) -> JsonResponse:
     if request.content_type != "application/json":
         return JsonResponse({"error": "Invalid content type"}, status = 415)
 
