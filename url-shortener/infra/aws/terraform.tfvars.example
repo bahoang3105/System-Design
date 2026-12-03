@@ -1,0 +1,5 @@
+aws_account_id    = "000000000000"
+aws_region        = "us-east-1"
+environment       = "dev"
+postgres_version  = "17"
+db_instance_class = "db.t4g.small"

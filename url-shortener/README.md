@@ -25,6 +25,7 @@ configure `.env`, apply the schema, and run Django locally or with Docker.
 
 ## Documentation
 
+- [AWS PostgreSQL](./infra/aws/README.md): private Multi-AZ RDS provisioning with Terraform.
 - [Database guide](./backend/src/db/README.md): schema, migrations, expiration,
   connection settings, credentials, and database operations.
 - [Read service guide](./backend/src/services/read/README.md): Django setup,
