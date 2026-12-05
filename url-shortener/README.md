@@ -1,32 +1,32 @@
-# URL shortener
-
-An implementation of a URL shortener for practicing system design.
-
-The Django read service resolves short codes from PostgreSQL and redirects to
-the original URL.
+# Local deployment
 
 ## Local setup
 
-Prerequisites: Windows PowerShell 5.1 or later and Docker Desktop using Linux
-containers. Start Docker Desktop and wait for its engine to be ready.
+Requires PowerShell, Python 3.12+, Node.js 24 LTS, and Docker Desktop (Linux containers).
 
-From this directory, run:
+**First time:** follow the [read service setup](./backend/src/services/read/README.md#setup)
+and [write/frontend setup](./front-end/README.md) for dependencies, `.env`, schema, and Redis.
+Use `127.0.0.1` for both `PGHOST` and `POSTGRES_HOST`.
+
+Start Docker Desktop, then run from the `url-shortener` directory:
 
 ```powershell
 .\scripts\start-postgres.ps1
+docker start url-shortener-redis
 ```
 
-The script starts the existing `url-shortener-postgres` container, or creates it
-on first use with PostgreSQL 18. It waits for PostgreSQL to accept connections.
-Repeated runs preserve the database and password. It does not apply migrations.
+Run each service in a **separate terminal**, also from `url-shortener`:
 
-Then follow the [read service setup](./backend/src/services/read/README.md) to
-configure `.env`, apply the schema, and run Django locally or with Docker.
+```powershell
+# Write service
+.\backend\src\services\write\.venv\Scripts\python.exe .\backend\src\services\write\manage.py runserver 127.0.0.1:8000
 
-## Documentation
+# Read service
+.\backend\src\services\read\.venv\Scripts\python.exe .\backend\src\services\read\manage.py runserver 127.0.0.1:8001
 
-- [Database guide](./backend/src/db/README.md): schema, migrations, expiration,
-  connection settings, credentials, and database operations.
-- [Read service guide](./backend/src/services/read/README.md): Django setup,
-  environment configuration, redirects, unit tests, and Docker commands.
-- [Frontend guide](./front-end/README.md): frontend setup and development commands.
+# Frontend
+npm.cmd --prefix .\front-end run dev
+```
+
+Open **http://localhost:5173/** (or the address Vite prints).
+Restart both Django services after changing `.env`.

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 from unittest.mock import patch
 
 from django.db import OperationalError
@@ -32,8 +33,10 @@ class CreateURLTests(SimpleTestCase):
         with (
             patch("url_write.views.timezone.now", return_value=now),
             patch(
-                "url_write.views.URL.objects.create",
-                side_effect=lambda **fields: URL(**fields),
+                "url_write.views.URL.objects.update_or_create",
+                side_effect=lambda original_url, defaults, create_defaults: (
+                    URL(original_url=original_url, **create_defaults), True
+                ),
             ) as create_record,
         ):
             response = client.post(
@@ -45,10 +48,13 @@ class CreateURLTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         create_record.assert_called_once_with(
-            short_code=response.json()["short_code"],
             original_url="https://example.com",
-            created_at=now,
-            expired_at=now + timedelta(minutes=5),
+            defaults={"expired_at": now + timedelta(minutes=5)},
+            create_defaults={
+                "short_code": response.json()["short_code"],
+                "created_at": now,
+                "expired_at": now + timedelta(minutes=5),
+            },
         )
 
     def test_create_rejects_non_json_content(self):
@@ -88,6 +94,37 @@ class CreateURLTests(SimpleTestCase):
         self.assertEqual(response.status_code, 405)
         self.assertEqual(response.headers["Allow"], "POST")
 
+    def test_create_rejects_invalid_bodies_and_urls(self):
+        for body in (None, [], "url", 1, {"original_url": None},
+                     {"original_url": 123}, {"original_url": ""},
+                     {"original_url": "not-a-url"},
+                     {"original_url": "javascript:alert(1)"}):
+            with self.subTest(body=body):
+                response = self.client.post(
+                    reverse("create"),
+                    data=json.dumps(body),
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+
+    def test_create_renews_existing_url_and_returns_its_code(self):
+        existing = URL(short_code="existing", original_url="https://example.com")
+        with patch(
+            "url_write.views.URL.objects.update_or_create",
+            return_value=(existing, False),
+        ) as update_record:
+            response = self.client.post(
+                reverse("create"),
+                data={"original_url": " https://example.com "},
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"short_code": "existing"})
+        self.assertEqual(update_record.call_args.kwargs["original_url"], existing.original_url)
+        self.assertEqual(
+            set(update_record.call_args.kwargs["defaults"]), {"expired_at"}
+        )
+
     def test_create_requires_csrf_credentials(self):
         client = Client(enforce_csrf_checks=True)
         response = client.post(
@@ -100,7 +137,7 @@ class CreateURLTests(SimpleTestCase):
 
     def test_database_errors_are_not_reported_as_invalid_json(self):
         with patch(
-            "url_write.views.URL.objects.create",
+            "url_write.views.URL.objects.update_or_create",
             side_effect=OperationalError("Database unavailable"),
         ):
             with self.assertRaises(OperationalError):
