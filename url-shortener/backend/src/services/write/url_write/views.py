@@ -6,6 +6,8 @@ import hashlib
 from .models import URL
 from datetime import timedelta
 from django.utils import timezone
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 
 
 ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -25,18 +27,27 @@ def create(request: HttpRequest) -> JsonResponse:
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     
-    if ("original_url" not in data):
+    if not isinstance(data, dict) or not isinstance(data.get("original_url"), str):
         return JsonResponse({"error": "Invalid body"}, status = 400)
 
-    original_url = data["original_url"]
+    original_url = data["original_url"].strip()
+    try:
+        URLValidator(schemes=["http", "https"])(original_url)
+    except ValidationError:
+        return JsonResponse({"error": "Enter a valid HTTP or HTTPS URL"}, status=400)
+
     hash_bytes = hashlib.sha256(original_url.encode("utf-8")).digest()
     short_code = base62_encode(hash_bytes)[:8].rjust(8, "0")
     now = timezone.now()
-    shortened_url = URL.objects.create(
-        short_code = short_code,
-        original_url = original_url,
-        created_at = now,
-        expired_at = now + timedelta(minutes = 5)
+    expired_at = now + timedelta(minutes=5)
+    shortened_url, _ = URL.objects.update_or_create(
+        original_url=original_url,
+        defaults={"expired_at": expired_at},
+        create_defaults={
+            "short_code": short_code,
+            "created_at": now,
+            "expired_at": expired_at,
+        },
     )
 
     return JsonResponse({"short_code": shortened_url.short_code}, status = 200)

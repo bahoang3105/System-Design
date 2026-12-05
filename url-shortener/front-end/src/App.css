@@ -59,6 +59,7 @@ button {
 }
 
 button:hover { background: #475b3a; }
+button:disabled { cursor: wait; opacity: 0.65; }
 
 .error-message, .status-message {
   margin-top: 12px;
