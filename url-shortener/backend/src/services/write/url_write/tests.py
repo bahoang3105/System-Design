@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from unittest.mock import patch
 
-from django.db import OperationalError
-from django.test import Client, SimpleTestCase
+from django.db import IntegrityError, OperationalError, connection
+from django.test import Client, SimpleTestCase, TransactionTestCase
 from django.urls import reverse
 
 from .models import URL
@@ -47,10 +48,13 @@ class CreateURLTests(SimpleTestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        create_record.assert_called_once_with(
-            original_url="https://example.com",
-            defaults={"expired_at": now + timedelta(minutes=5)},
-            create_defaults={
+        create_record.assert_called_once()
+        self.assertEqual(
+            create_record.call_args.kwargs["original_url"], "https://example.com"
+        )
+        self.assertEqual(
+            create_record.call_args.kwargs["create_defaults"],
+            {
                 "short_code": response.json()["short_code"],
                 "created_at": now,
                 "expired_at": now + timedelta(minutes=5),
@@ -135,6 +139,100 @@ class CreateURLTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 403)
 
+    def test_create_retries_short_code_collisions_with_fresh_nonces(self):
+        original_url = "https://example.com"
+        created = URL(short_code="newcode1", original_url=original_url)
+        with (
+            patch(
+                "url_write.views.secrets.token_hex",
+                side_effect=["nonce-one", "nonce-two"],
+            ) as nonce,
+            patch(
+                "url_write.views.base62_encode",
+                side_effect=["taken001", "taken002", "newcode1"],
+            ) as encode,
+            patch(
+                "url_write.views.URL.objects.update_or_create",
+                side_effect=[
+                    IntegrityError("Duplicate short code"),
+                    IntegrityError("Duplicate short code"),
+                    (created, True),
+                ],
+            ) as create_record,
+            self.assertLogs("url_write.views", level="WARNING"),
+        ):
+            response = self.client.post(
+                reverse("create"),
+                data={"original_url": original_url},
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"short_code": "newcode1"})
+        self.assertEqual(nonce.call_count, 2)
+        hash_inputs = [
+            original_url,
+            f"{original_url}\0nonce-one",
+            f"{original_url}\0nonce-two",
+        ]
+        self.assertEqual(
+            [call.args[0] for call in encode.call_args_list],
+            [hashlib.sha256(value.encode("utf-8")).digest() for value in hash_inputs],
+        )
+        self.assertEqual(
+            [
+                call.kwargs["create_defaults"]["short_code"]
+                for call in create_record.call_args_list
+            ],
+            ["taken001", "taken002", "newcode1"],
+        )
+        for call in create_record.call_args_list:
+            self.assertEqual(call.kwargs["original_url"], original_url)
+            self.assertEqual(set(call.kwargs["defaults"]), {"expired_at"})
+
+    def test_create_logs_and_returns_503_when_collisions_exhaust_retries(self):
+        with (
+            patch(
+                "url_write.views.URL.objects.update_or_create",
+                side_effect=IntegrityError("Duplicate short code"),
+            ) as create_record,
+            self.assertLogs("url_write.views", level="ERROR") as logs,
+        ):
+            response = self.client.post(
+                reverse("create"),
+                data={"original_url": "https://example.com"},
+                content_type="application/json",
+            )
+
+        self.assertEqual(create_record.call_count, 5)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {"error": "Unable to save the URL. Please retry."},
+        )
+        self.assertIn("URL creation failed after 5 attempts", logs.output[0])
+
+    def test_create_retries_other_integrity_errors_and_logs_failures(self):
+        with (
+            patch(
+                "url_write.views.URL.objects.update_or_create",
+                side_effect=IntegrityError("Other integrity failure"),
+            ) as create_record,
+            self.assertLogs("url_write.views", level="WARNING") as logs,
+        ):
+            response = self.client.post(
+                reverse("create"),
+                data={"original_url": "https://example.com"},
+                content_type="application/json",
+            )
+
+        self.assertEqual(create_record.call_count, 5)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            sum(record.levelname == "WARNING" for record in logs.records), 5
+        )
+        self.assertIn("Other integrity failure", logs.output[0])
+
     def test_database_errors_are_not_reported_as_invalid_json(self):
         with patch(
             "url_write.views.URL.objects.update_or_create",
@@ -146,4 +244,57 @@ class CreateURLTests(SimpleTestCase):
                     data={"original_url": "https://example.com"},
                     content_type="application/json",
                 )
+
+
+class ExpirationTests(TransactionTestCase):
+    def setUp(self):
+        with connection.schema_editor() as editor:
+            editor.create_model(URL)
+        self.addCleanup(self.drop_url_table)
+
+    def drop_url_table(self):
+        with connection.schema_editor() as editor:
+            editor.delete_model(URL)
+
+    def test_out_of_order_requests_do_not_shorten_expiration(self):
+        original_url = "https://example.com"
+        earlier = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        later = earlier + timedelta(seconds=30)
+
+        for request_time in (later, earlier):
+            with patch("url_write.views.timezone.now", return_value=request_time):
+                response = self.client.post(
+                    reverse("create"),
+                    data={"original_url": original_url},
+                    content_type="application/json",
+                )
+            self.assertEqual(response.status_code, 200)
+
+        url = URL.objects.get(original_url=original_url)
+        self.assertEqual(url.expired_at, later + timedelta(minutes=5))
+        self.assertEqual(url.short_code, response.json()["short_code"])
+        self.assertEqual(URL.objects.count(), 1)
+
+    def test_renewal_extends_expiration_and_handles_null(self):
+        now = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        for index, expiration in enumerate((now - timedelta(minutes=1), None)):
+            with self.subTest(expiration=expiration):
+                original_url = f"https://example.com/{index}"
+                url = URL.objects.create(
+                    short_code=f"code{index}",
+                    original_url=original_url,
+                    created_at=now - timedelta(minutes=10),
+                    expired_at=expiration,
+                )
+                with patch("url_write.views.timezone.now", return_value=now):
+                    response = self.client.post(
+                        reverse("create"),
+                        data={"original_url": original_url},
+                        content_type="application/json",
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"short_code": url.short_code})
+                url.refresh_from_db()
+                self.assertEqual(url.expired_at, now + timedelta(minutes=5))
 
